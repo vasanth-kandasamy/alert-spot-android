@@ -12,9 +12,5 @@ data class AlertHistoryEntry(
 ) {
     /** Human-readable radius string (e.g. "2.0 km" or "500 m"). */
     val radiusLabel: String
-        get() = if (radius >= 1000) {
-            String.format("%.1f km", radius / 1000)
-        } else {
-            "${radius.toInt()} m"
-        }
+        get() = formatRadius(radius)
 }

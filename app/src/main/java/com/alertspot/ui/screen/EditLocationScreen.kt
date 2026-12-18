@@ -12,9 +12,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.alertspot.model.formatRadius
 import com.alertspot.ui.component.OsmCircle
 import com.alertspot.ui.component.OsmMapView
 import com.alertspot.ui.component.OsmMarker
+import com.alertspot.ui.component.RadiusSlider
 import com.alertspot.ui.theme.Blue
 import com.alertspot.viewmodel.AlertViewModel
 import org.osmdroid.util.GeoPoint
@@ -151,20 +153,14 @@ fun EditLocationScreen(
                 ) {
                     Text("Radius", style = MaterialTheme.typography.bodyMedium)
                     Text(
-                        text = if (radius >= 1000) String.format("%.1f km", radius / 1000) else "${radius.toInt()} m",
+                        text = formatRadius(radius.toDouble()),
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = Blue
                     )
                 }
 
-                Slider(
-                    value = radius,
-                    onValueChange = { radius = it },
-                    valueRange = 100f..10000f,
-                    steps = 98,
-                    colors = SliderDefaults.colors(thumbColor = Blue, activeTrackColor = Blue)
-                )
+                RadiusSlider(radius = radius, onRadiusChange = { radius = it })
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
