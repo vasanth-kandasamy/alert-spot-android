@@ -12,6 +12,7 @@ import androidx.core.app.ActivityCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.alertspot.AlertSpotApp
+import com.alertspot.BuildConfig
 import com.alertspot.manager.AlertTrigger
 import com.alertspot.manager.GeofenceManager
 import com.alertspot.manager.PreferencesManager
@@ -24,6 +25,7 @@ import com.google.android.gms.tasks.CancellationTokenSource
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import org.json.JSONObject
+import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 
@@ -31,6 +33,7 @@ class AlertViewModel(application: Application) : AndroidViewModel(application) {
 
     companion object {
         private const val TAG = "AlertViewModel"
+        private const val USER_AGENT = "AlertSpot-Android/${BuildConfig.VERSION_NAME}"
     }
 
     // MARK: - Published State
@@ -488,14 +491,18 @@ class AlertViewModel(application: Application) : AndroidViewModel(application) {
 
     // MARK: - Location Search (Photon autocomplete + Nominatim fallback)
 
-    fun search(query: String) {
+    /**
+     * Photon handles type-ahead. Nominatim forbids autocomplete use, so it is only
+     * queried when the user explicitly submits the search ([submitted] = true).
+     */
+    fun search(query: String, submitted: Boolean = false) {
         searchJob?.cancel()
         if (query.length < 2) {
             _searchResults.value = emptyList()
             return
         }
         searchJob = viewModelScope.launch {
-            delay(150)  // short debounce for fast type-ahead feel
+            if (!submitted) delay(300)  // debounce type-ahead
 
             val photonResults = mutableListOf<SearchResult>()
             val seen = mutableSetOf<String>()
@@ -508,7 +515,7 @@ class AlertViewModel(application: Application) : AndroidViewModel(application) {
                     // Bias toward the user's position only when it's known
                     val bias = loc?.let { "&lat=${it.latitude}&lon=${it.longitude}" } ?: ""
                     val photonUrl = "https://photon.komoot.io/api/?q=$encoded&limit=8$bias&lang=en"
-                    val photonJson = URL(photonUrl).readText()
+                    val photonJson = httpGet(photonUrl)
                     val root = JSONObject(photonJson)
                     val features = root.getJSONArray("features")
                     for (i in 0 until features.length()) {
@@ -538,9 +545,10 @@ class AlertViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             // Show Photon results immediately (don't wait for Nominatim)
-            if (photonResults.isNotEmpty()) {
+            if (photonResults.isNotEmpty() || !submitted) {
                 _searchResults.value = photonResults.take(10)
             }
+            if (!submitted) return@launch
 
             // ── Phase 2: Nominatim (better POI coverage) — merge in ──
             withContext(Dispatchers.IO) {
@@ -558,12 +566,7 @@ class AlertViewModel(application: Application) : AndroidViewModel(application) {
                         }
                         append("&accept-language=en")
                     }
-                    val conn = URL(nominatimUrl).openConnection() as java.net.HttpURLConnection
-                    conn.setRequestProperty("User-Agent", getApplication<Application>().packageName)
-                    conn.connectTimeout = 5000
-                    conn.readTimeout = 5000
-                    val json = conn.inputStream.bufferedReader().readText()
-                    conn.disconnect()
+                    val json = httpGet(nominatimUrl)
 
                     val arr = org.json.JSONArray(json)
                     val merged = photonResults.toMutableList()
@@ -613,14 +616,7 @@ class AlertViewModel(application: Application) : AndroidViewModel(application) {
     suspend fun reverseGeocode(lat: Double, lng: Double): String? = withContext(Dispatchers.IO) {
         try {
             val url = "https://nominatim.openstreetmap.org/reverse?lat=$lat&lon=$lng&format=json&zoom=18&addressdetails=1"
-            val connection = java.net.HttpURLConnection::class.java.cast(
-                URL(url).openConnection()
-            )!!.apply {
-                setRequestProperty("User-Agent", "AlertSpot-Android/1.0")
-                connectTimeout = 5000
-                readTimeout = 5000
-            }
-            val json = connection.inputStream.bufferedReader().readText()
+            val json = httpGet(url)
             val root = JSONObject(json)
             val displayName = root.optString("display_name", "")
             val address = root.optJSONObject("address")
@@ -635,6 +631,18 @@ class AlertViewModel(application: Application) : AndroidViewModel(application) {
         } catch (e: Exception) {
             Log.e(TAG, "Reverse geocoding failed", e)
             null
+        }
+    }
+
+    private fun httpGet(url: String): String {
+        val conn = URL(url).openConnection() as HttpURLConnection
+        conn.setRequestProperty("User-Agent", USER_AGENT)
+        conn.connectTimeout = 5000
+        conn.readTimeout = 5000
+        return try {
+            conn.inputStream.bufferedReader().use { it.readText() }
+        } finally {
+            conn.disconnect()
         }
     }
 

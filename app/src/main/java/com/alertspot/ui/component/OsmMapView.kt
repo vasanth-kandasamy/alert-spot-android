@@ -359,17 +359,13 @@ fun OsmMapView(
                 // ── Performance: hardware-accelerate & reduce tile fetches ──
                 setLayerType(android.view.View.LAYER_TYPE_HARDWARE, null)
 
-                // Use OSM MAPNIK tiles with explicit multi-subdomain setup
-                // for parallel downloads (a/b/c subdomains).
+                // OSM MAPNIK tiles from the single tile.openstreetmap.org host
+                // (a/b/c subdomains are deprecated by the OSM tile policy).
                 // MAPNIK has the most complete POI & label coverage.
                 val fastMapnik = XYTileSource(
                     "Mapnik-Fast",
                     0, 19, 256, ".png",
-                    arrayOf(
-                        "https://a.tile.openstreetmap.org/",
-                        "https://b.tile.openstreetmap.org/",
-                        "https://c.tile.openstreetmap.org/"
-                    ),
+                    arrayOf("https://tile.openstreetmap.org/"),
                     "\u00a9 OpenStreetMap contributors"
                 )
                 setTileSource(fastMapnik)
