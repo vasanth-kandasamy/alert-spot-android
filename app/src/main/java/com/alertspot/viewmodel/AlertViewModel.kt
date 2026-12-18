@@ -33,6 +33,8 @@ class AlertViewModel(application: Application) : AndroidViewModel(application) {
 
     companion object {
         private const val TAG = "AlertViewModel"
+        private const val NOMINATIM_PAUSE_MS = 600L
+        private const val NOMINATIM_MIN_INTERVAL_MS = 1_000L
         private const val USER_AGENT = "AlertSpot-Android/${BuildConfig.VERSION_NAME}"
     }
 
@@ -75,6 +77,12 @@ class AlertViewModel(application: Application) : AndroidViewModel(application) {
     private var currentProximityTier: ProximityTier? = null
     private var geofenceCheckJob: Job? = null
     private var searchJob: Job? = null
+    @Volatile private var lastNominatimRequestAt = 0L
+    private val nominatimCache = java.util.Collections.synchronizedMap(
+        object : LinkedHashMap<String, String>(16, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?) = size > 50
+        }
+    )
     private var locationCallback: LocationCallback? = null
     private var isMonitoring = false
 
@@ -492,8 +500,9 @@ class AlertViewModel(application: Application) : AndroidViewModel(application) {
     // MARK: - Location Search (Photon autocomplete + Nominatim fallback)
 
     /**
-     * Photon handles type-ahead. Nominatim forbids autocomplete use, so it is only
-     * queried when the user explicitly submits the search ([submitted] = true).
+     * Photon results show as the user types; Nominatim results are merged in once
+     * typing pauses. Nominatim is rate-limited to 1 request/second and cached, per
+     * its usage policy. [submitted] (keyboard search action) skips the delays.
      */
     fun search(query: String, submitted: Boolean = false) {
         searchJob?.cancel()
@@ -545,12 +554,11 @@ class AlertViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             // Show Photon results immediately (don't wait for Nominatim)
-            if (photonResults.isNotEmpty() || !submitted) {
-                _searchResults.value = photonResults.take(10)
-            }
-            if (!submitted) return@launch
+            _searchResults.value = photonResults.take(10)
 
             // ── Phase 2: Nominatim (better POI coverage) — merge in ──
+            // Wait for a pause in typing; a new keystroke cancels this job.
+            if (!submitted) delay(NOMINATIM_PAUSE_MS)
             withContext(Dispatchers.IO) {
                 try {
                     val encoded = URLEncoder.encode(query, "UTF-8")
@@ -558,7 +566,7 @@ class AlertViewModel(application: Application) : AndroidViewModel(application) {
                     val nominatimUrl = buildString {
                         append("https://nominatim.openstreetmap.org/search?q=$encoded")
                         append("&format=json&addressdetails=1&limit=6")
-                            if (loc != null) {
+                        if (loc != null) {
                             val lat = loc.latitude
                             val lon = loc.longitude
                             append("&viewbox=${lon - 2},${lat + 2},${lon + 2},${lat - 2}")
@@ -566,7 +574,7 @@ class AlertViewModel(application: Application) : AndroidViewModel(application) {
                         }
                         append("&accept-language=en")
                     }
-                    val json = httpGet(nominatimUrl)
+                    val json = nominatimGet(nominatimUrl)
 
                     val arr = org.json.JSONArray(json)
                     val merged = photonResults.toMutableList()
@@ -601,11 +609,24 @@ class AlertViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     }
                     _searchResults.value = merged.take(12)
+                } catch (e: CancellationException) {
+                    throw e  // superseded by a newer keystroke
                 } catch (e: Exception) {
                     Log.e(TAG, "Nominatim search failed", e)
                 }
             }
         }
+    }
+
+    /** Nominatim GET with an in-memory cache and a 1 request/second limit. */
+    private suspend fun nominatimGet(url: String): String {
+        nominatimCache[url]?.let { return it }
+        val wait = lastNominatimRequestAt + NOMINATIM_MIN_INTERVAL_MS - System.currentTimeMillis()
+        if (wait > 0) delay(wait)
+        lastNominatimRequestAt = System.currentTimeMillis()
+        val json = httpGet(url)
+        nominatimCache[url] = json
+        return json
     }
 
     fun clearSearchResults() {
