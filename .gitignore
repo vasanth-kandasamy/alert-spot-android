@@ -22,7 +22,6 @@ signing.properties
 app/release/
 app/debug/
 *.apk
-!/alert-spot.apk
 *.aab
 *.ap_
 *.dex
