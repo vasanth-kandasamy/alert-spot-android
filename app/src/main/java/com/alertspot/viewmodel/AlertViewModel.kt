@@ -505,9 +505,9 @@ class AlertViewModel(application: Application) : AndroidViewModel(application) {
                 try {
                     val encoded = URLEncoder.encode(query, "UTF-8")
                     val loc = _currentLocation.value
-                    val latParam = loc?.latitude ?: 12.97
-                    val lonParam = loc?.longitude ?: 77.59
-                    val photonUrl = "https://photon.komoot.io/api/?q=$encoded&limit=8&lat=$latParam&lon=$lonParam&lang=en"
+                    // Bias toward the user's position only when it's known
+                    val bias = loc?.let { "&lat=${it.latitude}&lon=${it.longitude}" } ?: ""
+                    val photonUrl = "https://photon.komoot.io/api/?q=$encoded&limit=8$bias&lang=en"
                     val photonJson = URL(photonUrl).readText()
                     val root = JSONObject(photonJson)
                     val features = root.getJSONArray("features")
@@ -542,7 +542,7 @@ class AlertViewModel(application: Application) : AndroidViewModel(application) {
                 _searchResults.value = photonResults.take(10)
             }
 
-            // ── Phase 2: Nominatim (better India POI coverage) — merge in ──
+            // ── Phase 2: Nominatim (better POI coverage) — merge in ──
             withContext(Dispatchers.IO) {
                 try {
                     val encoded = URLEncoder.encode(query, "UTF-8")
@@ -550,8 +550,7 @@ class AlertViewModel(application: Application) : AndroidViewModel(application) {
                     val nominatimUrl = buildString {
                         append("https://nominatim.openstreetmap.org/search?q=$encoded")
                         append("&format=json&addressdetails=1&limit=6")
-                        append("&countrycodes=in")
-                        if (loc != null) {
+                            if (loc != null) {
                             val lat = loc.latitude
                             val lon = loc.longitude
                             append("&viewbox=${lon - 2},${lat + 2},${lon + 2},${lat - 2}")
