@@ -102,8 +102,9 @@ class AlarmHandler(private val context: Context) {
     }
 
     fun triggerVibration() {
-        val pattern = longArrayOf(0, 500, 200, 500, 200, 500, 200, 500, 200, 500)
-        vibrator?.vibrate(VibrationEffect.createWaveform(pattern, -1))
+        // Repeat (from index 1) until stopAlarm() cancels the vibrator
+        val pattern = longArrayOf(0, 800, 400)
+        vibrator?.vibrate(VibrationEffect.createWaveform(pattern, 1))
     }
 
     fun sendNotification(locationName: String, message: String?) {
