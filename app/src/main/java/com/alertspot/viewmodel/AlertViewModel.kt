@@ -68,7 +68,9 @@ class AlertViewModel(application: Application) : AndroidViewModel(application) {
     private val geofencingClient = LocationServices.getGeofencingClient(application)
     private val app = application as AlertSpotApp
     private val triggeredAlerts = mutableSetOf<String>()
-    private var currentProximityTier = ProximityTier.FAR
+    // Null until the first distance check, so the initial high-accuracy request
+    // always gets replaced by the right tier (even when that tier is FAR).
+    private var currentProximityTier: ProximityTier? = null
     private var geofenceCheckJob: Job? = null
     private var searchJob: Job? = null
     private var locationCallback: LocationCallback? = null
@@ -225,6 +227,7 @@ class AlertViewModel(application: Application) : AndroidViewModel(application) {
         locationCallback = null
         geofenceCheckJob?.cancel()
         geofenceCheckJob = null
+        currentProximityTier = null
         removeAllGeofences()
     }
 
@@ -232,7 +235,7 @@ class AlertViewModel(application: Application) : AndroidViewModel(application) {
         geofenceCheckJob?.cancel()
         geofenceCheckJob = viewModelScope.launch {
             while (isActive) {
-                delay(currentProximityTier.checkIntervalMs)
+                delay((currentProximityTier ?: ProximityTier.CLOSE).checkIntervalMs)
                 checkGeofenceBoundaries()
             }
         }
