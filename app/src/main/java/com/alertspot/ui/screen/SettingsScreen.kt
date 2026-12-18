@@ -32,6 +32,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.core.content.IntentCompat
+import com.alertspot.BuildConfig
 import com.alertspot.model.AlarmMode
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -283,7 +284,7 @@ fun SettingsScreen(
                     title = "Version",
                     trailing = {
                         Text(
-                            "1.2.0",
+                            BuildConfig.VERSION_NAME,
                             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f),
                             style = MaterialTheme.typography.bodyMedium
                         )
