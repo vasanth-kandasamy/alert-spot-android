@@ -400,9 +400,10 @@ class AlertViewModel(application: Application) : AndroidViewModel(application) {
             viewModelScope.launch {
                 val geocodedName = reverseGeocode(location.latitude, location.longitude)
                 if (geocodedName != null) {
-                    val updatedLocation = location.copy(name = geocodedName)
+                    // Rename the current entry only: copying the original `location`
+                    // would re-enable an alert that already fired in the meantime.
                     val newList = _locations.value.map {
-                        if (it.id == location.id) updatedLocation else it
+                        if (it.id == location.id) it.copy(name = geocodedName) else it
                     }
                     _locations.value = newList
                     preferencesManager.saveLocations(newList)
