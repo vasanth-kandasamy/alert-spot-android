@@ -45,6 +45,14 @@ class PreferencesManager(context: Context) {
         }
     }
 
+    // MARK: - Change listener
+
+    fun registerChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener) =
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+
+    fun unregisterChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener) =
+        prefs.unregisterOnSharedPreferenceChangeListener(listener)
+
     // MARK: - Dark Mode
 
     fun setDarkMode(enabled: Boolean) {
@@ -54,8 +62,8 @@ class PreferencesManager(context: Context) {
     fun isDarkMode(): Boolean = prefs.getBoolean(KEY_DARK_MODE, false)
 
     companion object {
-        private const val KEY_LOCATIONS = "saved_locations"
-        private const val KEY_HISTORY = "alert_history"
+        const val KEY_LOCATIONS = "saved_locations"
+        const val KEY_HISTORY = "alert_history"
         private const val KEY_DARK_MODE = "dark_mode"
     }
 }

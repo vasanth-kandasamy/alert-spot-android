@@ -24,6 +24,10 @@ object GeofenceManager {
         )
     }
 
+    fun remove(context: Context, ids: List<String>) {
+        LocationServices.getGeofencingClient(context.applicationContext).removeGeofences(ids)
+    }
+
     /** Replaces all registered geofences with the enabled [locations]. */
     fun register(context: Context, locations: List<GeofenceLocation>): Task<Void>? {
         val appContext = context.applicationContext

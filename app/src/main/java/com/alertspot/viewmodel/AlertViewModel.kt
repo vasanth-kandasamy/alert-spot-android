@@ -3,6 +3,7 @@ package com.alertspot.viewmodel
 import android.Manifest
 import android.app.Application
 import android.content.IntentSender
+import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.location.Location
 import android.os.Looper
@@ -11,6 +12,7 @@ import androidx.core.app.ActivityCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.alertspot.AlertSpotApp
+import com.alertspot.manager.AlertTrigger
 import com.alertspot.manager.GeofenceManager
 import com.alertspot.manager.PreferencesManager
 import com.alertspot.model.AlertHistoryEntry
@@ -87,7 +89,17 @@ class AlertViewModel(application: Application) : AndroidViewModel(application) {
 
     // MARK: - Init
 
+    // Keeps in-memory state in sync when alerts are fired outside the ViewModel
+    // (e.g. by GeofenceBroadcastReceiver). Held as a field: prefs keeps weak refs.
+    private val prefsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        when (key) {
+            PreferencesManager.KEY_LOCATIONS -> _locations.value = preferencesManager.loadLocations()
+            PreferencesManager.KEY_HISTORY -> _alertHistory.value = preferencesManager.loadHistory()
+        }
+    }
+
     init {
+        preferencesManager.registerChangeListener(prefsListener)
         _locations.value = preferencesManager.loadLocations()
         _alertHistory.value = preferencesManager.loadHistory()
         _isDarkMode.value = preferencesManager.isDarkMode()
@@ -96,6 +108,7 @@ class AlertViewModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         super.onCleared()
+        preferencesManager.unregisterChangeListener(prefsListener)
         stopMonitoring()
     }
 
@@ -314,23 +327,8 @@ class AlertViewModel(application: Application) : AndroidViewModel(application) {
     // MARK: - Alarm
 
     private fun triggerAlarm(location: GeofenceLocation) {
-        recordHistory(location)
-
-        // Auto-disable the alert so it fires only once
-        val disabled = location.copy(isEnabled = false)
-        val list = _locations.value.toMutableList()
-        val idx = list.indexOfFirst { it.id == location.id }
-        if (idx != -1) {
-            list[idx] = disabled
-            _locations.value = list
-            preferencesManager.saveLocations(list)
-            refreshMonitoredGeofences()
-        }
-
-        app.alarmLocationName.value = location.name
-        app.alarmHandler.sendNotification(location.name, location.notificationMessage)
-        app.alarmHandler.playAlarm()
-        app.alarmHandler.triggerVibration()
+        // State (locations/history) is refreshed via prefsListener
+        AlertTrigger.fire(getApplication(), location.id)
     }
 
     fun playAlarmSound() {
@@ -438,18 +436,6 @@ class AlertViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     // MARK: - Alert History
-
-    private fun recordHistory(location: GeofenceLocation) {
-        val entry = AlertHistoryEntry(
-            locationName = location.name,
-            latitude = location.latitude,
-            longitude = location.longitude,
-            radius = location.radius
-        )
-        val updated = listOf(entry) + _alertHistory.value
-        _alertHistory.value = updated
-        preferencesManager.saveHistory(updated)
-    }
 
     fun clearHistory() {
         _alertHistory.value = emptyList()
