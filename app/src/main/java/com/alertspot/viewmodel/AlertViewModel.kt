@@ -2,8 +2,6 @@ package com.alertspot.viewmodel
 
 import android.Manifest
 import android.app.Application
-import android.app.PendingIntent
-import android.content.Intent
 import android.content.IntentSender
 import android.content.pm.PackageManager
 import android.location.Location
@@ -13,11 +11,11 @@ import androidx.core.app.ActivityCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.alertspot.AlertSpotApp
+import com.alertspot.manager.GeofenceManager
 import com.alertspot.manager.PreferencesManager
 import com.alertspot.model.AlertHistoryEntry
 import com.alertspot.model.GeofenceLocation
 import com.alertspot.model.SearchResult
-import com.alertspot.service.GeofenceBroadcastReceiver
 import com.google.android.gms.common.api.ResolvableApiException
 import com.google.android.gms.location.*
 import com.google.android.gms.tasks.CancellationTokenSource
@@ -65,7 +63,6 @@ class AlertViewModel(application: Application) : AndroidViewModel(application) {
 
     private val preferencesManager = PreferencesManager(application)
     private val fusedLocationClient = LocationServices.getFusedLocationProviderClient(application)
-    private val geofencingClient = LocationServices.getGeofencingClient(application)
     private val app = application as AlertSpotApp
     private val triggeredAlerts = mutableSetOf<String>()
     // Null until the first distance check, so the initial high-accuracy request
@@ -75,14 +72,6 @@ class AlertViewModel(application: Application) : AndroidViewModel(application) {
     private var searchJob: Job? = null
     private var locationCallback: LocationCallback? = null
     private var isMonitoring = false
-
-    private val geofencePendingIntent: PendingIntent by lazy {
-        val intent = Intent(getApplication(), GeofenceBroadcastReceiver::class.java)
-        PendingIntent.getBroadcast(
-            getApplication(), 0, intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
-        )
-    }
 
     // MARK: - Proximity Tiers (mirrors iOS)
 
@@ -221,6 +210,8 @@ class AlertViewModel(application: Application) : AndroidViewModel(application) {
         _locationSettingsIssue.value = null
     }
 
+    /** Stops in-app location tracking. System geofences stay registered so
+     *  alerts still fire after the UI is gone. */
     fun stopMonitoring() {
         isMonitoring = false
         locationCallback?.let { fusedLocationClient.removeLocationUpdates(it) }
@@ -228,7 +219,6 @@ class AlertViewModel(application: Application) : AndroidViewModel(application) {
         geofenceCheckJob?.cancel()
         geofenceCheckJob = null
         currentProximityTier = null
-        removeAllGeofences()
     }
 
     private fun startGeofenceCheckLoop() {
@@ -318,40 +308,7 @@ class AlertViewModel(application: Application) : AndroidViewModel(application) {
     // MARK: - Geofence Registration
 
     private fun refreshMonitoredGeofences() {
-        removeAllGeofences()
-
-        val enabledLocations = _locations.value.filter { it.isEnabled }
-        if (enabledLocations.isEmpty()) {
-            Log.d(TAG, "No enabled locations — skipping geofence registration")
-            return
-        }
-
-        val geofences = enabledLocations.map { location ->
-            Geofence.Builder()
-                .setRequestId(location.id)
-                .setCircularRegion(location.latitude, location.longitude, location.radius.toFloat())
-                .setExpirationDuration(Geofence.NEVER_EXPIRE)
-                .setTransitionTypes(Geofence.GEOFENCE_TRANSITION_ENTER)
-                .setLoiteringDelay(0)
-                .build()
-        }
-
-        val request = GeofencingRequest.Builder()
-            .setInitialTrigger(GeofencingRequest.INITIAL_TRIGGER_ENTER or GeofencingRequest.INITIAL_TRIGGER_DWELL)
-            .addGeofences(geofences)
-            .build()
-
-        try {
-            geofencingClient.addGeofences(request, geofencePendingIntent)
-                .addOnSuccessListener { Log.d(TAG, "✅ Registered ${geofences.size} geofences") }
-                .addOnFailureListener { e -> Log.e(TAG, "❌ Failed to register geofences: ${e.message}", e) }
-        } catch (e: SecurityException) {
-            Log.e(TAG, "Location permission missing for geofencing", e)
-        }
-    }
-
-    private fun removeAllGeofences() {
-        geofencingClient.removeGeofences(geofencePendingIntent)
+        GeofenceManager.register(getApplication(), _locations.value)
     }
 
     // MARK: - Alarm
