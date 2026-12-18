@@ -42,8 +42,7 @@ object AlertTrigger {
 
         app.alarmLocationName.value = location.name
         app.alarmHandler.sendNotification(location.name, location.notificationMessage)
-        app.alarmHandler.playAlarm()
-        app.alarmHandler.triggerVibration()
+        app.alarmHandler.startAlarm()
         return true
     }
 }

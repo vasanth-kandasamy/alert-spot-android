@@ -7,8 +7,10 @@ import android.content.Intent
 import android.media.AudioAttributes
 import android.media.MediaPlayer
 import android.media.RingtoneManager
+import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
+import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
@@ -34,47 +36,69 @@ class AlarmHandler(private val context: Context) {
         context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
     }
 
-    fun playAlarm() {
-        // Only reset the previous player; a full stopAlarm() would cancel the
-        // alarm notification and clear the location name that callers set first.
+    private val preferences = PreferencesManager(context)
+
+    private val alarmAudioAttributes: AudioAttributes = AudioAttributes.Builder()
+        .setUsage(AudioAttributes.USAGE_ALARM)
+        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+        .build()
+
+    /** Starts the alarm sound and/or vibration according to the user's alarm mode. */
+    fun startAlarm() {
+        // Only reset the previous player/vibration; a full stopAlarm() would cancel
+        // the alarm notification and clear the location name that callers set first.
         releasePlayer()
+        vibrator?.cancel()
 
-        try {
-            // Try to play custom alarm.mp3 from raw resources first
-            val resId = context.resources.getIdentifier("alarm", "raw", context.packageName)
-            mediaPlayer = if (resId != 0) {
-                MediaPlayer.create(context, resId)
-            } else {
-                // Fallback to system alarm sound
-                val alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-                    ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-                MediaPlayer().apply {
-                    setAudioAttributes(
-                        AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_ALARM)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                            .build()
-                    )
-                    setDataSource(context, alarmUri)
-                    prepare()
-                }
-            }
+        val mode = preferences.getAlarmMode()
+        if (mode.playsSound) playSound()
+        if (mode.vibrates) startVibration()
 
-            mediaPlayer?.apply {
-                isLooping = true
-                setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_ALARM)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                        .build()
-                )
-                start()
-            }
+        (context.applicationContext as? AlertSpotApp)?.isAlarmPlaying?.value = true
+        Log.d(TAG, "Alarm started (mode: $mode)")
+    }
 
-            (context.applicationContext as? AlertSpotApp)?.isAlarmPlaying?.value = true
-            Log.d(TAG, "Alarm started playing")
+    /** Plays the chosen tone, falling back to the default alarm sound if it can't be played. */
+    private fun playSound() {
+        val customTone = preferences.getAlarmToneUri()?.let(Uri::parse)
+        val candidates = listOfNotNull(customTone) + defaultToneUris()
+        mediaPlayer = candidates.firstNotNullOfOrNull(::createPlayer)
+        mediaPlayer?.start() ?: Log.e(TAG, "No playable alarm tone found")
+    }
+
+    private fun defaultToneUris(): List<Uri> = buildList {
+        // Bundled res/raw/alarm, if the app ships one
+        @Suppress("DiscouragedApi")
+        val resId = context.resources.getIdentifier("alarm", "raw", context.packageName)
+        if (resId != 0) add(Uri.parse("android.resource://${context.packageName}/$resId"))
+        RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)?.let(::add)
+        RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)?.let(::add)
+    }
+
+    private fun createPlayer(uri: Uri): MediaPlayer? {
+        val player = MediaPlayer()
+        return try {
+            player.setAudioAttributes(alarmAudioAttributes)  // must be set before prepare()
+            player.setDataSource(context, uri)
+            player.isLooping = true
+            player.prepare()
+            player
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to play alarm", e)
+            Log.w(TAG, "Can't play alarm tone $uri", e)
+            player.release()
+            null
+        }
+    }
+
+    private fun startVibration() {
+        val v = vibrator ?: return
+        // Repeat (from index 1) until stopAlarm() cancels the vibrator
+        val effect = VibrationEffect.createWaveform(longArrayOf(0, 800, 400), 1)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            v.vibrate(effect, VibrationAttributes.createForUsage(VibrationAttributes.USAGE_ALARM))
+        } else {
+            @Suppress("DEPRECATION")
+            v.vibrate(effect, alarmAudioAttributes)
         }
     }
 
@@ -99,12 +123,6 @@ class AlarmHandler(private val context: Context) {
             alarmLocationName.value = null
         }
         Log.d(TAG, "Alarm stopped")
-    }
-
-    fun triggerVibration() {
-        // Repeat (from index 1) until stopAlarm() cancels the vibrator
-        val pattern = longArrayOf(0, 800, 400)
-        vibrator?.vibrate(VibrationEffect.createWaveform(pattern, 1))
     }
 
     fun sendNotification(locationName: String, message: String?) {
@@ -146,7 +164,6 @@ class AlarmHandler(private val context: Context) {
                 "Stop Alarm",
                 stopPendingIntent
             )
-            .setDefaults(NotificationCompat.DEFAULT_ALL)
             .build()
 
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager

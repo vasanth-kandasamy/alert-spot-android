@@ -2,11 +2,16 @@ package com.alertspot.viewmodel
 
 import android.Manifest
 import android.app.Application
+import android.content.Intent
 import android.content.IntentSender
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.location.Location
+import android.media.RingtoneManager
+import android.net.Uri
 import android.os.Looper
+import android.provider.OpenableColumns
+import android.provider.Settings
 import android.util.Log
 import androidx.core.app.ActivityCompat
 import androidx.lifecycle.AndroidViewModel
@@ -16,6 +21,7 @@ import com.alertspot.BuildConfig
 import com.alertspot.manager.AlertTrigger
 import com.alertspot.manager.GeofenceManager
 import com.alertspot.manager.PreferencesManager
+import com.alertspot.model.AlarmMode
 import com.alertspot.model.AlertHistoryEntry
 import com.alertspot.model.GeofenceLocation
 import com.alertspot.model.SearchResult
@@ -56,6 +62,16 @@ class AlertViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _isDarkMode = MutableStateFlow(false)
     val isDarkMode: StateFlow<Boolean> = _isDarkMode.asStateFlow()
+
+    private val _alarmMode = MutableStateFlow(AlarmMode.SOUND_AND_VIBRATE)
+    val alarmMode: StateFlow<AlarmMode> = _alarmMode.asStateFlow()
+
+    // Null = default alarm sound
+    private val _alarmToneUri = MutableStateFlow<String?>(null)
+    val alarmToneUri: StateFlow<String?> = _alarmToneUri.asStateFlow()
+
+    private val _alarmToneName = MutableStateFlow<String?>(null)
+    val alarmToneName: StateFlow<String?> = _alarmToneName.asStateFlow()
 
     private val _searchResults = MutableStateFlow<List<SearchResult>>(emptyList())
     val searchResults: StateFlow<List<SearchResult>> = _searchResults.asStateFlow()
@@ -114,6 +130,9 @@ class AlertViewModel(application: Application) : AndroidViewModel(application) {
         _locations.value = preferencesManager.loadLocations()
         _alertHistory.value = preferencesManager.loadHistory()
         _isDarkMode.value = preferencesManager.isDarkMode()
+        _alarmMode.value = preferencesManager.getAlarmMode()
+        _alarmToneUri.value = preferencesManager.getAlarmToneUri()
+        _alarmToneName.value = preferencesManager.getAlarmToneName()
         startMonitoring()
     }
 
@@ -342,8 +361,9 @@ class AlertViewModel(application: Application) : AndroidViewModel(application) {
         AlertTrigger.fire(getApplication(), location.id)
     }
 
-    fun playAlarmSound() {
-        app.alarmHandler.playAlarm()
+    /** Plays the alarm with the current tone/mode settings (Settings → Test Alarm). */
+    fun testAlarm() {
+        app.alarmHandler.startAlarm()
     }
 
     fun stopAlarm() {
@@ -672,6 +692,59 @@ class AlertViewModel(application: Application) : AndroidViewModel(application) {
     fun setDarkMode(enabled: Boolean) {
         _isDarkMode.value = enabled
         preferencesManager.setDarkMode(enabled)
+    }
+
+    // MARK: - Alarm Sound Settings
+
+    fun setAlarmMode(mode: AlarmMode) {
+        _alarmMode.value = mode
+        preferencesManager.setAlarmMode(mode)
+    }
+
+    /** Result of the system ringtone picker; null or the "Default" entry resets to default. */
+    fun setAlarmToneFromPicker(uri: Uri?) {
+        val ctx: Application = getApplication()
+        if (uri == null || uri == Settings.System.DEFAULT_ALARM_ALERT_URI) {
+            setAlarmTone(null, null)
+            return
+        }
+        // stop() releases the player Ringtone allocates internally
+        val title = runCatching {
+            RingtoneManager.getRingtone(ctx, uri)?.let { r -> r.getTitle(ctx).also { r.stop() } }
+        }.getOrNull()
+        setAlarmTone(uri, title ?: "Custom tone")
+    }
+
+    /** Audio file chosen with the document picker; keeps read access across restarts. */
+    fun setAlarmToneFromFile(uri: Uri) {
+        val ctx: Application = getApplication()
+        try {
+            ctx.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        } catch (e: SecurityException) {
+            Log.w(TAG, "Couldn't persist access to $uri", e)
+        }
+        val name = runCatching {
+            ctx.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+        }.getOrNull()
+        setAlarmTone(uri, name?.substringBeforeLast('.') ?: "Custom tone")
+    }
+
+    fun resetAlarmTone() = setAlarmTone(null, null)
+
+    private fun setAlarmTone(uri: Uri?, name: String?) {
+        val ctx: Application = getApplication()
+        // Release access to a previously picked file that's no longer used
+        _alarmToneUri.value?.takeIf { it != uri?.toString() }?.let { old ->
+            runCatching {
+                ctx.contentResolver.releasePersistableUriPermission(
+                    Uri.parse(old), Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
+        }
+        _alarmToneUri.value = uri?.toString()
+        _alarmToneName.value = name
+        preferencesManager.setAlarmTone(uri?.toString(), name)
     }
 
     // MARK: - Helpers

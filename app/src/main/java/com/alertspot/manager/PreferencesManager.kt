@@ -2,6 +2,7 @@ package com.alertspot.manager
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.alertspot.model.AlarmMode
 import com.alertspot.model.AlertHistoryEntry
 import com.alertspot.model.GeofenceLocation
 import com.google.gson.Gson
@@ -61,9 +62,35 @@ class PreferencesManager(context: Context) {
 
     fun isDarkMode(): Boolean = prefs.getBoolean(KEY_DARK_MODE, false)
 
+    // MARK: - Alarm Sound
+
+    fun getAlarmMode(): AlarmMode =
+        prefs.getString(KEY_ALARM_MODE, null)
+            ?.let { name -> AlarmMode.entries.firstOrNull { it.name == name } }
+            ?: AlarmMode.SOUND_AND_VIBRATE
+
+    fun setAlarmMode(mode: AlarmMode) {
+        prefs.edit().putString(KEY_ALARM_MODE, mode.name).apply()
+    }
+
+    /** Custom alarm tone URI, or null for the default alarm sound. */
+    fun getAlarmToneUri(): String? = prefs.getString(KEY_ALARM_TONE_URI, null)
+
+    fun getAlarmToneName(): String? = prefs.getString(KEY_ALARM_TONE_NAME, null)
+
+    fun setAlarmTone(uri: String?, name: String?) {
+        prefs.edit()
+            .putString(KEY_ALARM_TONE_URI, uri)
+            .putString(KEY_ALARM_TONE_NAME, name)
+            .apply()
+    }
+
     companion object {
         const val KEY_LOCATIONS = "saved_locations"
         const val KEY_HISTORY = "alert_history"
         private const val KEY_DARK_MODE = "dark_mode"
+        private const val KEY_ALARM_MODE = "alarm_mode"
+        private const val KEY_ALARM_TONE_URI = "alarm_tone_uri"
+        private const val KEY_ALARM_TONE_NAME = "alarm_tone_name"
     }
 }

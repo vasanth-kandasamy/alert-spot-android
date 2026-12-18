@@ -1,6 +1,13 @@
 package com.alertspot.ui.screen
 
+import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.media.RingtoneManager
+import android.net.Uri
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import android.provider.Settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -23,6 +30,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.core.content.IntentCompat
+import com.alertspot.model.AlarmMode
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.alertspot.ui.theme.Blue
@@ -41,7 +51,27 @@ fun SettingsScreen(
     val alertHistory by viewModel.alertHistory.collectAsState()
     val isDarkMode by viewModel.isDarkMode.collectAsState()
     val isAlarmPlaying by viewModel.isAlarmPlaying.collectAsState()
+    val alarmMode by viewModel.alarmMode.collectAsState()
+    val alarmToneUri by viewModel.alarmToneUri.collectAsState()
+    val alarmToneName by viewModel.alarmToneName.collectAsState()
     val context = LocalContext.current
+
+    var showModeDialog by remember { mutableStateOf(false) }
+    var showToneDialog by remember { mutableStateOf(false) }
+
+    val ringtonePicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val uri = result.data?.let {
+                IntentCompat.getParcelableExtra(it, RingtoneManager.EXTRA_RINGTONE_PICKED_URI, Uri::class.java)
+            }
+            viewModel.setAlarmToneFromPicker(uri)
+        }
+    }
+    val audioFilePicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri -> uri?.let(viewModel::setAlarmToneFromFile) }
 
     val activeCount = locations.count { it.isEnabled }
 
@@ -86,6 +116,28 @@ fun SettingsScreen(
                         )
                     }
                 )
+            }
+
+            // ── ALARM ──
+            SectionLabel("ALARM")
+            IosCard {
+                IosRow(
+                    icon = Icons.Outlined.Vibration,
+                    iconBg = Red,
+                    title = "Alarm Mode",
+                    onClick = { showModeDialog = true },
+                    trailing = { IosDetailText(alarmMode.label) }
+                )
+                if (alarmMode.playsSound) {
+                    IosRowDivider()
+                    IosRow(
+                        icon = Icons.Outlined.MusicNote,
+                        iconBg = Color(0xFFFF2D55),
+                        title = "Alarm Tone",
+                        onClick = { showToneDialog = true },
+                        trailing = { IosDetailText(alarmToneName ?: "Default") }
+                    )
+                }
             }
 
             // ── MONITORING ──
@@ -182,7 +234,7 @@ fun SettingsScreen(
                     title = if (isAlarmPlaying) "Stop Alarm" else "Test Alarm",
                     onClick = {
                         if (isAlarmPlaying) viewModel.stopAlarm()
-                        else viewModel.playAlarmSound()
+                        else viewModel.testAlarm()
                     },
                     trailing = {
                         if (isAlarmPlaying) {
@@ -241,6 +293,120 @@ fun SettingsScreen(
 
             Spacer(modifier = Modifier.height(32.dp))
         }
+    }
+
+    if (showModeDialog) {
+        AlertDialog(
+            onDismissRequest = { showModeDialog = false },
+            title = { Text("Alarm Mode") },
+            text = {
+                Column {
+                    AlarmMode.entries.forEach { mode ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable {
+                                    viewModel.setAlarmMode(mode)
+                                    showModeDialog = false
+                                }
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(selected = mode == alarmMode, onClick = null)
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Text(mode.label, style = MaterialTheme.typography.bodyLarge)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showModeDialog = false }) { Text("Close") }
+            }
+        )
+    }
+
+    if (showToneDialog) {
+        AlertDialog(
+            onDismissRequest = { showToneDialog = false },
+            title = { Text("Alarm Tone") },
+            text = {
+                Column {
+                    ToneOption("System alarm sounds") {
+                        showToneDialog = false
+                        val defaultUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                        val intent = Intent(RingtoneManager.ACTION_RINGTONE_PICKER).apply {
+                            putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_ALARM)
+                            putExtra(RingtoneManager.EXTRA_RINGTONE_TITLE, "Alarm Tone")
+                            putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true)
+                            putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, false)
+                            putExtra(RingtoneManager.EXTRA_RINGTONE_DEFAULT_URI, defaultUri)
+                            putExtra(
+                                RingtoneManager.EXTRA_RINGTONE_EXISTING_URI,
+                                alarmToneUri?.let(Uri::parse) ?: defaultUri
+                            )
+                        }
+                        try {
+                            ringtonePicker.launch(intent)
+                        } catch (e: ActivityNotFoundException) {
+                            Toast.makeText(context, "No sound picker on this device", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                    ToneOption("Choose audio file") {
+                        showToneDialog = false
+                        try {
+                            audioFilePicker.launch(arrayOf("audio/*"))
+                        } catch (e: ActivityNotFoundException) {
+                            Toast.makeText(context, "No file picker on this device", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                    if (alarmToneUri != null) {
+                        ToneOption("Use default") {
+                            showToneDialog = false
+                            viewModel.resetAlarmTone()
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showToneDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+}
+
+@Composable
+private fun ToneOption(label: String, onClick: () -> Unit) {
+    Text(
+        text = label,
+        style = MaterialTheme.typography.bodyLarge,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 12.dp, horizontal = 4.dp)
+    )
+}
+
+/** Value text + chevron for tappable rows. */
+@Composable
+private fun IosDetailText(text: String) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            text,
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f),
+            style = MaterialTheme.typography.bodyMedium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.widthIn(max = 160.dp)
+        )
+        Spacer(modifier = Modifier.width(4.dp))
+        Icon(
+            Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.25f),
+            modifier = Modifier.size(20.dp)
+        )
     }
 }
 

@@ -57,14 +57,19 @@ class AlertSpotApp : Application() {
     private fun createNotificationChannels() {
         val notificationManager = getSystemService(NotificationManager::class.java)
 
-        // Alarm channel — max importance for lock screen / heads-up alerts
+        // Old channel played its own sound/vibration, which broke "Vibrate Only".
+        notificationManager.deleteNotificationChannel(LEGACY_CHANNEL_ALARM)
+
+        // Alarm channel — max importance for lock screen / heads-up alerts.
+        // Silent: AlarmHandler plays the chosen tone and vibration itself.
         val alarmChannel = NotificationChannel(
             CHANNEL_ALARM,
             getString(R.string.channel_alarm),
             NotificationManager.IMPORTANCE_MAX
         ).apply {
             description = getString(R.string.channel_alarm_desc)
-            enableVibration(true)
+            setSound(null, null)
+            enableVibration(false)
             setBypassDnd(true)
             lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
         }
@@ -86,7 +91,8 @@ class AlertSpotApp : Application() {
         lateinit var instance: AlertSpotApp
             private set
 
-        const val CHANNEL_ALARM = "alarm_channel"
+        const val CHANNEL_ALARM = "alarm_channel_v2"
+        private const val LEGACY_CHANNEL_ALARM = "alarm_channel"
         const val CHANNEL_SERVICE = "service_channel"
     }
 }
