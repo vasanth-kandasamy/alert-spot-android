@@ -35,7 +35,9 @@ class AlarmHandler(private val context: Context) {
     }
 
     fun playAlarm() {
-        stopAlarm()
+        // Only reset the previous player; a full stopAlarm() would cancel the
+        // alarm notification and clear the location name that callers set first.
+        releasePlayer()
 
         try {
             // Try to play custom alarm.mp3 from raw resources first
@@ -76,12 +78,16 @@ class AlarmHandler(private val context: Context) {
         }
     }
 
-    fun stopAlarm() {
+    private fun releasePlayer() {
         mediaPlayer?.let {
             if (it.isPlaying) it.stop()
             it.release()
         }
         mediaPlayer = null
+    }
+
+    fun stopAlarm() {
+        releasePlayer()
         vibrator?.cancel()
 
         // Clear notifications
